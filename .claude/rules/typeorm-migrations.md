@@ -42,10 +42,19 @@ Always restore the schema in `afterAll`:
 
 ```typescript
 afterAll(async () => {
-  await dataSource.runMigrations(); // re-apply everything that was undone
-  await dataSource.destroy();
+  try {
+    await dataSource.runMigrations(); // re-apply everything that was undone
+  } finally {
+    await dataSource.destroy();
+  }
 });
 ```
+
+## Enum Types Survive `DROP TABLE`
+
+PostgreSQL enum types are independent objects: `DROP TABLE ... CASCADE` removes the table but leaves the type behind. A test that resets the schema by dropping tables must also drop every enum type the migrations create (`DROP TYPE IF EXISTS "public"."<table>_<column>_enum"`), otherwise the next `runMigrations()` fails with `type "..." already exists`.
+
+Release the connection in a `finally` block: if `runMigrations()` throws inside `afterAll`, a skipped `dataSource.destroy()` leaves Jest hanging on an open handle.
 
 ## Importing Migrations in Tests
 
