@@ -1,7 +1,7 @@
 ---
 scope_type: phase
 related_phases: [3]
-status: pending
+status: decided
 date: 2026-12-09
 scope_description: "Backend foundation for video upload and processing: object storage (MinIO) distribution, layout and client, message queue and worker runtime, resumable direct-to-storage upload of files up to 10GB, draft pre-registration and processing trigger, status lifecycle and failure handling, FFmpeg-based metadata extraction and thumbnail generation, unique short video URL, streaming and download delivery, and the real-infrastructure testing strategy."
 ---
@@ -49,7 +49,8 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (BullMQ on Valkey)** — gives the phase retries, backoff and crash recovery out of the box through the official Nest module, and keeps the queue as a distinct Compose service as the architecture diagram and scope require. Valkey is recommended over Redis only for its permissive BSD license; BullMQ treats both identically, so the choice of image does not affect application code.
 
-**Decision:** _[pending]_
+**Decision:** A (BullMQ on Valkey — new Compose service)
+**Libraries:** `bullmq@^6.x`, `@nestjs/bullmq@^12.x`
 
 ---
 
@@ -80,7 +81,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — the separate container keeps processing off the API as the diagram and the non-blocking requirement demand, while a shared codebase avoids duplicating the videos domain and its tests.
 
-**Decision:** _[pending]_
+**Decision:** A (Same codebase, separate entrypoint and `video-worker` Compose service)
 
 ---
 
@@ -111,7 +112,10 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (Chainguard, pinned by digest)** — it is MinIO built from upstream source by a vendor that patches CVEs, which keeps the project literally on "MinIO" while avoiding an abandoned image. The missing healthcheck is covered by the bucket-bootstrap container (TD-05), which retries until MinIO answers. Option B is a reasonable alternative if versioned tags and the web console matter more than vendor backing.
 
-**Decision:** _[pending]_
+**Decision:** B (Community fork `pgsty/minio`, pinned by release tag)
+
+**Revisions:**
+- 2026-12-10 — Decision diverges from the Recommendation: Option B is adopted — the community fork `pgsty/minio`, pinned by an explicit release tag (the newest at implementation time; research observed `RELEASE.2026-08-04T00-00-00Z`), with the bundled web console. Rationale: user choice in /plan-resolve — a versioned, human-readable tag and the console were preferred over a `latest`-only image pinned by digest.
 
 ---
 
@@ -137,7 +141,8 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (AWS SDK v3)** — presigned multipart is the core of the upload strategy (TD-06) and is a first-class operation there, and staying on the plain S3 API keeps the storage swappable.
 
-**Decision:** _[pending]_
+**Decision:** A (AWS SDK v3)
+**Libraries:** `@aws-sdk/client-s3@^3.x`, `@aws-sdk/s3-request-presigner@^3.x`
 
 ---
 
@@ -168,7 +173,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — one private bucket keyed by video id is enough for this phase and keeps a single access model (presigned URLs, TD-14); per-type buckets or public thumbnails can be introduced when Phase 04/05 define visibility and caching needs. Storage cost stays bounded because only the original and one thumbnail are stored per video (no transcoded copies — see TD-14).
 
-**Decision:** _[pending]_
+**Decision:** A (Single private bucket, per-video prefixes, internal + public endpoints)
 
 ---
 
@@ -194,7 +199,10 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (presigned multipart)** — it is the only option where no application server carries the video bytes, and resumability comes from the storage protocol. Suggested parameters: maximum size 10 GiB (10 × 2³⁰ bytes) declared at init and verified at completion; fixed part size of 64 MiB (160 parts for 10 GiB, well under 10,000); part URLs signed in batches on demand with a 1h expiry; resume window bounded by MinIO's 24h stale-upload expiry.
 
-**Decision:** _[pending]_
+**Decision:** A (S3 multipart upload with presigned part URLs)
+
+**Revisions:**
+- 2026-12-10 — Scope clarification (validation AMB-1): "sem impacto na performance" is verified structurally and by measurement — the API never receives video bytes (only control calls: draft/multipart init, part-URL signing, completion), and the automated 10 GiB e2e upload (TD-15 Option D) asserts that a regular API endpoint keeps responding while the upload is in progress. Rationale: scope clarified by the user in /plan-resolve.
 
 ---
 
@@ -225,7 +233,12 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — the draft is created atomically with the upload start, exactly as the capability states, and completion stays inside the API where the status lifecycle (TD-08) and the 10GB check (TD-06) live. Draft title defaults to the original filename without extension.
 
-**Decision:** _[pending]_
+**Decision:** A (Single init call + API-driven completion)
+
+**Revisions:**
+- 2026-12-10 — Scope clarification (validation AMB-2): draft creation receives file name, size and content type, with an optional title that defaults to the file name without extension. Phase 03 delivers: create draft + start upload, sign part URLs, complete upload, get one of the caller's own videos (status and URLs), and list the caller's own channel videos. Editing and deleting videos remain in Phase 04. Rationale: scope clarified by the user in /plan-resolve.
+- 2026-12-10 — Scope clarification (validation AMB-6): listing the caller's own channel videos uses offset pagination — query `page` (1-based) and `limit` (default 20, maximum 100), ordered newest first (`created_at` desc) — and returns `items` plus `total`. Rationale: scope clarified by the user in /plan-resolve.
+- 2026-12-10 — Scope clarification (validation AMB-7): draft creation accepts only declared content types matching `video/*`, rejecting others with a 400 domain error before any upload starts; the declared type is a first filter only, and the real media validation is ffprobe in the worker (TD-09). Rationale: scope clarified by the user in /plan-resolve.
 
 ---
 
@@ -256,7 +269,10 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — the four states are exactly the cycle required by the phase, and keeping publication out of this column leaves Phase 04 free to model "rascunho → publicação" as its own field.
 
-**Decision:** _[pending]_
+**Decision:** A (Single status column `draft → processing → ready | failed`)
+
+**Revisions:**
+- 2026-12-10 — Scope clarification (validation AMB-5): the cycle also has the edge `draft → failed`, taken only by the stale-draft cleanup (TD-09) with `failure_reason = upload_expired`; allowed transitions are `draft → processing`, `draft → failed`, `processing → ready`, `processing → failed`. Rationale: scope clarified by the user in /plan-resolve.
 
 ---
 
@@ -287,7 +303,11 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — automatic retries cover the transient failures that would otherwise force a 10GB re-upload, `UnrecoverableError` prevents pointless retries on broken files, and the cleanup job keeps storage cost aligned with the resume window. Manual reprocessing (Option C) can be added when a product need appears.
 
-**Decision:** _[pending]_
+**Decision:** A (Bounded retries, terminal failure, idempotent processing, stale-draft cleanup)
+
+**Revisions:**
+- 2026-12-10 — Scope clarification (validation AMB-5): the periodic cleanup selects videos still in `draft` 24h after creation (aligned with TD-06's resume window), aborts their multipart upload in storage and moves them to `failed` with `failure_reason = upload_expired`; the row is kept, so the owner sees the expired upload when listing their videos. Rationale: scope clarified by the user in /plan-resolve.
+- 2026-12-10 — Scope clarification (validation AMB-7): ffprobe in the worker is the authoritative media check — a file with no video stream, or that ffprobe cannot decode, is a terminal failure (`UnrecoverableError`, no retries) that moves the video to `failed`; only transient errors (storage, network, process crash) are retried. Rationale: scope clarified by the user in /plan-resolve.
 
 ---
 
@@ -318,7 +338,11 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — the OS package keeps FFmpeg patched with the base image, avoids a deprecated wrapper, and the spawn wrapper is small enough to unit-test.
 
-**Decision:** _[pending]_
+**Decision:** A (Debian FFmpeg + thin `child_process.spawn` wrapper)
+**Libraries:** `ffmpeg` (Debian bookworm apt package 5.1.x; system binary providing ffmpeg and ffprobe)
+
+**Revisions:**
+- 2026-12-10 — Scope clarification (validation AMB-3): the metadata persisted from ffprobe are typed columns — duration, width, height, video codec, audio codec (nullable when there is no audio stream), container format and size in bytes; no raw ffprobe JSON is stored. Rationale: scope clarified by the user in /plan-resolve.
 
 ---
 
@@ -349,7 +373,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — it reads only the bytes FFmpeg needs and handles every MP4 layout without provisioning disk for 10GB files.
 
-**Decision:** _[pending]_
+**Decision:** A (FFmpeg reads a presigned GET URL via HTTP range requests)
 
 ---
 
@@ -380,7 +404,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — constant, predictable cost on 10GB files and a simple, testable rule; Phase 04's custom thumbnail covers the cases where the automatic frame is poor.
 
-**Decision:** _[pending]_
+**Decision:** A (Single frame at 10% of duration, JPEG 1280 px wide)
 
 ---
 
@@ -411,7 +435,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option B** — it satisfies both "curta" and "única" with a database guarantee, adds no dependency, and keeps ids non-guessable, which matters for Phase 04's unlisted videos.
 
-**Decision:** _[pending]_
+**Decision:** B (Separate random 11-char base64url `public_id`)
 
 ---
 
@@ -442,7 +466,11 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A** — streaming and download come from the storage server's native range support with no bytes through the API, exactly as the architecture diagram draws it. Only `ready` videos are deliverable in this phase; visibility rules are added in Phase 04/05.
 
-**Decision:** _[pending]_
+**Decision:** A (Presigned GET URLs served by MinIO)
+
+**Revisions:**
+- 2026-12-10 — Scope clarification (validation AMB-4): streaming, download and thumbnail are available to any visitor, including anonymous ones, only for videos in `ready`; videos in `draft`, `processing` or `failed` answer 404 on these routes. Phase 04 restricts access by visibility. Rationale: scope clarified by the user in /plan-resolve.
+- 2026-12-10 — Scope clarification (validation AMB-8): delivery goes through stable public API routes — `GET /videos/{public_id}/stream`, `/download` and `/thumbnail` — that answer `302` to a presigned GET URL signed at request time (download signed with `ResponseContentDisposition: attachment`); the API never proxies bytes, and non-`ready` videos answer 404 per AMB-4. Delivery URLs share one expiry, configurable through an environment variable validated by the Joi schema, default 6h, so HTTP range requests (seek) keep working across a whole playback session. Rationale: scope clarified by the user in /plan-resolve.
 
 ---
 
@@ -478,7 +506,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option D** — it keeps Option A's real-infrastructure coverage and removes the only manual step, so the 10 GiB claim is re-proven automatically in every development cycle; updating the testing guide's storage section is tracked as a separate task.
 
-**Decision:** _[pending]_
+**Decision:** D (Option A with the 10 GiB upload automated in the e2e suite)
 
 ---
 
@@ -486,18 +514,18 @@ _Subprojects in scope:_
 
 | ID | Scope | Decision | Recommendation | Choice |
 |----|-------|----------|---------------|--------|
-| TD-01 | Backend | Message Queue Technology | BullMQ on Valkey (new Compose service) | _[pending]_ |
-| TD-02 | Backend | Video Worker Runtime | Same codebase, separate entrypoint and Compose service | _[pending]_ |
-| TD-03 | Repo-wide | MinIO Distribution in Docker Compose | Chainguard MinIO image pinned by digest | _[pending]_ |
-| TD-04 | Backend | S3 Client Library | AWS SDK v3 (client-s3 + s3-request-presigner) | _[pending]_ |
-| TD-05 | Cross-layer | Storage Layout and Endpoints | Single private bucket, per-video prefixes, internal + public endpoints | _[pending]_ |
-| TD-06 | Cross-layer | Upload Protocol for Files up to 10GB | S3 multipart with presigned part URLs | _[pending]_ |
-| TD-07 | Cross-layer | Draft Pre-registration and Processing Trigger | Single init call + API-driven completion | _[pending]_ |
-| TD-08 | Cross-layer | Video Status Lifecycle Model | Single status `draft → processing → ready \| failed` | _[pending]_ |
-| TD-09 | Backend | Processing Failure Handling and Abandoned Uploads | Bounded retries, terminal failure, idempotent processing, stale-draft cleanup | _[pending]_ |
-| TD-10 | Backend | FFmpeg Integration | System FFmpeg (Debian) + spawn wrapper | _[pending]_ |
-| TD-11 | Backend | How the Worker Reads the Original File | FFmpeg reads presigned URL via HTTP ranges | _[pending]_ |
-| TD-12 | Backend | Thumbnail Frame Selection and Format | Single frame at 10% of duration, JPEG 1280 px | _[pending]_ |
-| TD-13 | Cross-layer | Unique Short Video Identifier for the URL | Separate random 11-char base64url id | _[pending]_ |
-| TD-14 | Cross-layer | Media Delivery for Streaming and Download | Presigned GET URLs served by MinIO | _[pending]_ |
-| TD-15 | Backend | Testing Strategy for Storage, Queue and Worker | Real Compose services + generated fixtures + automated 10 GiB e2e upload | _[pending]_ |
+| TD-01 | Backend | Message Queue Technology | BullMQ on Valkey (new Compose service) | A |
+| TD-02 | Backend | Video Worker Runtime | Same codebase, separate entrypoint and Compose service | A |
+| TD-03 | Repo-wide | MinIO Distribution in Docker Compose | Chainguard MinIO image pinned by digest | B |
+| TD-04 | Backend | S3 Client Library | AWS SDK v3 (client-s3 + s3-request-presigner) | A |
+| TD-05 | Cross-layer | Storage Layout and Endpoints | Single private bucket, per-video prefixes, internal + public endpoints | A |
+| TD-06 | Cross-layer | Upload Protocol for Files up to 10GB | S3 multipart with presigned part URLs | A |
+| TD-07 | Cross-layer | Draft Pre-registration and Processing Trigger | Single init call + API-driven completion | A |
+| TD-08 | Cross-layer | Video Status Lifecycle Model | Single status `draft → processing → ready \| failed` | A |
+| TD-09 | Backend | Processing Failure Handling and Abandoned Uploads | Bounded retries, terminal failure, idempotent processing, stale-draft cleanup | A |
+| TD-10 | Backend | FFmpeg Integration | System FFmpeg (Debian) + spawn wrapper | A |
+| TD-11 | Backend | How the Worker Reads the Original File | FFmpeg reads presigned URL via HTTP ranges | A |
+| TD-12 | Backend | Thumbnail Frame Selection and Format | Single frame at 10% of duration, JPEG 1280 px | A |
+| TD-13 | Cross-layer | Unique Short Video Identifier for the URL | Separate random 11-char base64url id | B |
+| TD-14 | Cross-layer | Media Delivery for Streaming and Download | Presigned GET URLs served by MinIO | A |
+| TD-15 | Backend | Testing Strategy for Storage, Queue and Worker | Real Compose services + generated fixtures + automated 10 GiB e2e upload | D |
