@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 1/13 completed
+**SIs:** 2/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -13,9 +13,13 @@
   - Local `nestjs-project/.env` (gitignored) received the new storage/queue keys; it still lacks `MAIL_FROM`, which was already noted as a separate task.
 
 ### SI-03.2 — Implementar o serviço de armazenamento (S3/MinIO)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 8 passing (`src/storage/storage.module.spec.ts`, `src/storage/storage.service.integration-spec.ts` against real MinIO); `tsc --noEmit` exit 0; eslint clean on `src/storage`
+- **Observations:**
+  - Installed `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` at `^3.1189.0`; `library-refs.md` recorded 3.1188.0 (same 3.x line, no API difference for the commands used). `NoSuchUpload` detection follows the SDK error-handling guide (match on `error.name`), checked via context7.
+  - `listParts` takes an optional `maxPartsPerPage` so the integration test can force pagination with 3 parts; production callers omit it (server default of 1000 per page).
+  - The integration test points `S3_PUBLIC_ENDPOINT` at `S3_ENDPOINT` for the round-trip cases (public part URLs must be reachable from inside Docker) and keeps a separate block with the real public endpoint to assert host and `X-Amz-Expires`.
+  - `StorageService.onModuleDestroy` destroys both S3 clients so test modules close without open handles.
 
 ### SI-03.3 — Criar a entidade Video e a migration da tabela `videos`
 - **Status:** pending
