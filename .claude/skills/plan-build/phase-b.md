@@ -471,6 +471,15 @@ See "Template: Deliverables" below for the exact shape and the parameterized com
 
 `Edit` the Deliverables sentinela block per the same Edit protocol.
 
+## B6.5. Remove the Phase A completion sentinel
+
+After the Deliverables Edit succeeds, remove `<!-- phase-a-complete -->` with a single `Edit` — the last write of Phase B:
+
+- `old_string`: `<!-- phase-a-complete -->\n\n## Dependency Map`
+- `new_string`: `## Dependency Map`
+
+Why: Gate 10 (SKILL.md) classifies a file that carries only `<!-- phase-a-complete -->` as case 4 (Phase B started and errored) and routes the next `/plan-build` to fresh Phase A, which overwrites the artifact. A completed artifact must carry no sentinela, so that a rerun reaches case 5 (Phase C append-mode). Running B6.5 as the last write keeps every earlier Phase B abort recoverable — until this Edit, case 4 still applies. The anchor is the same in both scaffold variants: A4.6 always inserts the sentinel immediately before `## Dependency Map`.
+
 ## B7. Emit completion message
 
 Emit the literal `Successful completion (Phase B7)` block from SKILL.md § "Output contract". No prose preamble. No closing summary.

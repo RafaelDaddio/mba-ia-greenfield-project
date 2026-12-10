@@ -135,7 +135,7 @@ Run a single grep covering both required sentinelas:
 
 `Grep -nE '^<!-- (SIs will be written in Phase B|phase-a-complete) -->$' {target_path}`
 
-The two sentinela strings are the **canonical literals** referenced from every phase file. Phase A (`phase-a.md` § A3) writes them; Phase A4.6 adds `<!-- phase-a-complete -->` (Phase A4.5 may inject `<!-- {rule-id}-pending -->` — canonical: `<!-- ccr-pending -->` — before A4.6 runs, when any rule from `docs/rules/plan-build/` aborts); Phase B (`phase-b.md` § B4-B6) consumes them. Any change to these literals must update Gate 10 AND every phase file together (validator flags inconsistency).
+The two sentinela strings are the **canonical literals** referenced from every phase file. Phase A (`phase-a.md` § A3) writes them; Phase A4.6 adds `<!-- phase-a-complete -->` (Phase A4.5 may inject `<!-- {rule-id}-pending -->` — canonical: `<!-- ccr-pending -->` — before A4.6 runs, when any rule from `docs/rules/plan-build/` aborts); Phase B (`phase-b.md` § B4-B6.5) consumes them — B4 replaces the SIs sentinela and B6.5 removes `<!-- phase-a-complete -->` as Phase B's last write. Any change to these literals must update Gate 10 AND every phase file together (validator flags inconsistency).
 
 Resume to Phase B **only when both lines match**:
 - `<!-- SIs will be written in Phase B -->` — confirms Phase B has not started writing SIs (B4 replaces this on the first SI).
@@ -264,7 +264,7 @@ These invariants apply across every phase. They are listed here (and only here) 
 - **Inventory file reads are bounded per-screen.** Never Read the full inventory file; always grep for screen section boundaries first (Phase A § A4 step c).
 - **`ui_in_scope: deferred` state.** UI Contracts and UI ↔ API Traceability Matrix subsections are NOT emitted when `ui_in_scope == deferred`. The artifact is valid without them — deferred UI is an explicit user decision documented in `## Non-UI / Deferred Capabilities`. Phase B's `templates/screen-si.md` is also not read in this state.
 - **TD Scope filter from A2 is mandatory in A4.** TDs with `Scope: Repo-wide` are never rendered in any runtime subsection (Phase A § A2).
-- **Sentinela canonical source.** The literal forms `<!-- SIs will be written in Phase B -->`, `<!-- phase-a-complete -->`, and `<!-- {rule-id}-pending -->` (canonical: `<!-- ccr-pending -->`; future abort-capable rules in `docs/rules/plan-build/` declare their own unique `{rule-id}` in their body) are defined in Gate 10 above. Phase A writes them; Phase B consumes the first two; Gate 10 reads any `<!-- *-pending -->` generically. Never paraphrase. Validator flags drift between Gate 10 and any phase file's Edit anchors or rule MD body.
+- **Sentinela canonical source.** The literal forms `<!-- SIs will be written in Phase B -->`, `<!-- phase-a-complete -->`, and `<!-- {rule-id}-pending -->` (canonical: `<!-- ccr-pending -->`; future abort-capable rules in `docs/rules/plan-build/` declare their own unique `{rule-id}` in their body) are defined in Gate 10 above. Phase A writes them; Phase B consumes the first two (B4 replaces the SIs sentinela; B6.5 removes `<!-- phase-a-complete -->`); Gate 10 reads any `<!-- *-pending -->` generically. Never paraphrase. Validator flags drift between Gate 10 and any phase file's Edit anchors or rule MD body.
 
 ### Append-mode hard rules (Phase C)
 
@@ -290,3 +290,9 @@ Cases (Gate 10 dispatches):
 5. **`/plan-build NN` with a fully-completed artifact (no sentinelas)** → **route to Append-mode** (Phase C) by default. To force a fresh full rebuild instead, pass the explicit `--rebuild` flag (`/plan-build NN --rebuild`) and the dispatcher falls back to fresh Phase A (the legacy "idempotent overwrite" semantics).
 
 The skill keeps no state across runs; every invocation starts from the preflight gates. Stability across reruns comes from the upstream artifacts (context.md, library-refs.md, decisions docs) being stable — not from the final artifact itself.
+
+---
+
+## Changelog
+
+- 2026-12-10 — Phase B gained step B6.5 (`phase-b.md`), which removes `<!-- phase-a-complete -->` after the Deliverables Edit. Before it, completed artifacts kept the sentinel, so Gate 10 read them as case 4 and a rerun overwrote them through fresh Phase A instead of reaching Phase C (append-mode). Found while building `phase-03-videos`. Artifacts built before this change (`task-next-frontend-config-base`, `task-next-frontend-msw-foundation`, `task-openapi-docs-nestjs`) still carry the sentinel and were left untouched.
