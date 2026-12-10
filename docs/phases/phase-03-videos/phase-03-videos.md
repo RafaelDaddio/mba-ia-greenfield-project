@@ -111,7 +111,7 @@ Deliver large-file video upload (up to 10GB, never through the API) with automat
 ### SI-03.4 — Endpoint POST /videos (rascunho + início do upload)
 
 **Route:** POST /videos
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-create.plan.md`
 **Authorization:** Authenticated (cria no canal do próprio usuário) — per `### Authorization Matrix`
 
 **Description:** Pré-cadastra o vídeo como rascunho no mesmo instante em que o upload multipart começa, devolvendo o `public_id` e o plano de partes.
@@ -149,7 +149,7 @@ Deliver large-file video upload (up to 10GB, never through the API) with automat
 ### SI-03.5 — Endpoint POST /videos/{public_id}/upload/parts (assinatura de partes)
 
 **Route:** POST /videos/{public_id}/upload/parts
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-upload-parts.plan.md`
 **Authorization:** Owner (não-dono → 404) — per `### Authorization Matrix`
 
 **Description:** Entrega ao dono do rascunho, sob demanda e em lotes, as URLs pré-assinadas para enviar as partes direto ao storage, sem bytes de vídeo passando pela API.
@@ -185,7 +185,7 @@ Deliver large-file video upload (up to 10GB, never through the API) with automat
 ### SI-03.6 — Endpoint POST /videos/{public_id}/upload/complete (conclusão + enfileiramento)
 
 **Route:** POST /videos/{public_id}/upload/complete
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-upload-complete.plan.md`
 **Authorization:** Owner (não-dono → 404) — per `### Authorization Matrix`
 
 **Description:** Fecha o upload no storage, confere integridade e tamanho, e dispara o processamento assíncrono pela fila real — a fronteira entre o upload e o worker.
@@ -222,7 +222,7 @@ Deliver large-file video upload (up to 10GB, never through the API) with automat
 ### SI-03.7 — Endpoints GET /videos/{public_id} e GET /channels/me/videos (leitura do dono)
 
 **Route:** GET /videos/{public_id}, GET /channels/me/videos
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-owner-read.plan.md`
 **Authorization:** Owner / Authenticated (somente o próprio canal) — per `### Authorization Matrix`
 
 **Description:** Permite ao dono acompanhar o ciclo de status de um vídeo e listar os vídeos do próprio canal, inclusive rascunhos expirados e falhas.
@@ -347,7 +347,7 @@ Deliver large-file video upload (up to 10GB, never through the API) with automat
 ### SI-03.11 — Endpoints públicos de entrega: stream, download e thumbnail
 
 **Route:** GET /videos/{public_id}/stream, GET /videos/{public_id}/download, GET /videos/{public_id}/thumbnail
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-delivery.plan.md`
 **Authorization:** Anonymous (somente vídeos `ready`) — per `### Authorization Matrix`
 
 **Description:** Expõe a URL única de cada vídeo para reprodução por streaming, download e thumbnail, redirecionando ao storage com URL pré-assinada — a API nunca repassa bytes.
