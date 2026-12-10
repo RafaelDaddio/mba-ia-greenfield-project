@@ -176,8 +176,6 @@ The concrete _value_ of `API_URL` in dev (shared Compose network with `http://ne
 
 ---
 
-<!-- phase-a-complete -->
-
 ## Dependency Map
 
 SI-1 (root) — Instalar deps e criar env loader

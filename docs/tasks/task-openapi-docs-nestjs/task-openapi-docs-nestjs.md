@@ -196,8 +196,6 @@ The three endpoints share a single mount switch: the `if (process.env.SWAGGER_EN
 
 ---
 
-<!-- phase-a-complete -->
-
 ## Dependency Map
 
 ```

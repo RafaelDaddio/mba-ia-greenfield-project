@@ -285,8 +285,6 @@ _No existing files require refactor — Setup SI is the only application of this
 
 ---
 
-<!-- phase-a-complete -->
-
 ## Dependency Map
 
 ```
