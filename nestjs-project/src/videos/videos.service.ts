@@ -52,6 +52,11 @@ export interface CreatedDraft {
   partCount: number;
 }
 
+export interface OwnVideosPage {
+  videos: Video[];
+  total: number;
+}
+
 export interface SignedUploadParts {
   parts: { partNumber: number; url: string }[];
   expiresInSeconds: number;
@@ -123,6 +128,25 @@ export class VideosService {
       throw new VideoNotFoundException();
     }
     return video;
+  }
+
+  async getOwned(userId: string, publicId: string): Promise<Video> {
+    return this.findOwnedByPublicId(userId, publicId);
+  }
+
+  async listOwn(
+    userId: string,
+    page: number,
+    limit: number,
+  ): Promise<OwnVideosPage> {
+    const [videos, total] = await this.videoRepository.findAndCount({
+      where: { channel: { user_id: userId } },
+      // id breaks ties between equal timestamps so pages never overlap.
+      order: { created_at: 'DESC', id: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return { videos, total };
   }
 
   async signUploadParts(

@@ -113,11 +113,13 @@ describe('videos-upload-complete', () => {
     enqueuedJobs.push(video.id);
   };
 
-  // GET /videos/{public_id} arrives in SI-03.7; until then the status is read
-  // from the database.
-  const statusOf = async (video: Video) =>
-    (await dataSource.getRepository(Video).findOneByOrFail({ id: video.id }))
-      .status;
+  const statusOf = async (video: Video): Promise<string> => {
+    const res = await request(server())
+      .get(`/videos/${video.public_id}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    return res.body.status as string;
+  };
 
   // 1. POST /videos/{public_id}/upload/complete
 

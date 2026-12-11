@@ -24,7 +24,11 @@ import {
   createTestDataSource,
 } from '../test/create-test-data-source';
 import { User } from '../users/entities/user.entity';
-import { Video, VideoStatus } from './entities/video.entity';
+import {
+  Video,
+  VideoFailureReason,
+  VideoStatus,
+} from './entities/video.entity';
 import { VideosModule } from './videos.module';
 import { VideosService } from './videos.service';
 
@@ -221,6 +225,91 @@ describe('VideosService (integration, real Postgres + MinIO + Valkey)', () => {
       expect(job).toBeDefined();
       expect(job!.name).toBe('process-video');
       expect(job!.data).toEqual({ videoId: video.id });
+    });
+  });
+
+  describe('listOwn', () => {
+    const STATUSES = [
+      VideoStatus.DRAFT,
+      VideoStatus.PROCESSING,
+      VideoStatus.READY,
+      VideoStatus.FAILED,
+    ];
+    const BASE_TIME = Date.parse('2026-01-01T00:00:00Z');
+
+    async function seedVideos(channelId: string, count: number): Promise<void> {
+      const rows = Array.from({ length: count }, (_, i) => {
+        const status = STATUSES[i % STATUSES.length];
+        return {
+          channel_id: channelId,
+          public_id: randomUUID().slice(0, 11),
+          title: `video ${i}`,
+          status,
+          failure_reason:
+            status === VideoStatus.FAILED
+              ? VideoFailureReason.UPLOAD_EXPIRED
+              : null,
+          original_filename: `video-${i}.mp4`,
+          content_type: 'video/mp4',
+          size_bytes: 1000,
+          storage_key: `videos/${randomUUID()}/original`,
+          created_at: new Date(BASE_TIME + i * 60_000),
+        };
+      });
+      await dataSource.getRepository(Video).insert(rows);
+    }
+
+    it('returns only the caller channel videos, newest first, in every status', async () => {
+      const { user, channel } = await createUserWithChannel();
+      const other = await createUserWithChannel();
+      await seedVideos(channel.id, 6);
+      await seedVideos(other.channel.id, 3);
+
+      const { videos, total } = await videosService.listOwn(user.id, 1, 20);
+
+      expect(total).toBe(6);
+      expect(videos.map((v) => v.title)).toEqual([
+        'video 5',
+        'video 4',
+        'video 3',
+        'video 2',
+        'video 1',
+        'video 0',
+      ]);
+      expect(videos.every((v) => v.channel_id === channel.id)).toBe(true);
+      expect(new Set(videos.map((v) => v.status))).toEqual(new Set(STATUSES));
+    });
+
+    it('paginates with page and limit while total counts the whole channel', async () => {
+      const { user, channel } = await createUserWithChannel();
+      await seedVideos(channel.id, 25);
+
+      const first = await videosService.listOwn(user.id, 1, 20);
+      const second = await videosService.listOwn(user.id, 2, 20);
+      const beyond = await videosService.listOwn(user.id, 4, 10);
+
+      expect(first.videos).toHaveLength(20);
+      expect(first.videos[0].title).toBe('video 24');
+      expect(second.videos.map((v) => v.title)).toEqual([
+        'video 4',
+        'video 3',
+        'video 2',
+        'video 1',
+        'video 0',
+      ]);
+      expect(beyond.videos).toEqual([]);
+      expect([first.total, second.total, beyond.total]).toEqual([25, 25, 25]);
+    });
+
+    it('returns an empty page for a channel without videos', async () => {
+      const { user } = await createUserWithChannel();
+      const other = await createUserWithChannel();
+      await seedVideos(other.channel.id, 2);
+
+      await expect(videosService.listOwn(user.id, 1, 20)).resolves.toEqual({
+        videos: [],
+        total: 0,
+      });
     });
   });
 });

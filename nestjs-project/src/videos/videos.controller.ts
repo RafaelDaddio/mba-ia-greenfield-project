@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -67,6 +68,36 @@ export class VideosController {
   ): Promise<CreateVideoResponseDto> {
     const { video } = await this.videosService.createDraft(user.sub, dto);
     return toCreateVideoResponse(video);
+  }
+
+  @Get(':public_id')
+  @ApiOperation({
+    summary: 'Get one of your videos',
+    description:
+      'Owner view with status, failure reason and media metadata. The stream, download and thumbnail URLs are filled only when the video is ready.',
+  })
+  @ApiParam({ name: 'public_id', description: 'Public id of the video' })
+  @ApiResponse({
+    status: 200,
+    description: 'The video',
+    type: VideoResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND: unknown or not in the caller's channel",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async findOne(
+    @CurrentUser() user: JwtPayload,
+    @Param('public_id') publicId: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.getOwned(user.sub, publicId);
+    return toVideoResponse(video);
   }
 
   @Post(':public_id/upload/parts')

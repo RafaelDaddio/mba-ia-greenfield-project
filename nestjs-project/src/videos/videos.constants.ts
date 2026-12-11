@@ -4,3 +4,6 @@ export const PART_URL_EXPIRATION_SECONDS = 3600;
 export const VIDEO_CONTENT_TYPE_PREFIX = 'video/';
 export const PUBLIC_ID_MAX_ATTEMPTS = 5;
 export const MAX_PART_NUMBERS_PER_REQUEST = 100;
+export const DEFAULT_PAGE = 1;
+export const DEFAULT_PAGE_LIMIT = 20;
+export const MAX_PAGE_LIMIT = 100;

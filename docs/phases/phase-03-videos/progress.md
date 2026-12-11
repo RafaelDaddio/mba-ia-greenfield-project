@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/13 completed
+**SIs:** 7/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -61,9 +61,13 @@
   - **Out of scope, separate task:** if `queue.add` fails after the `draft → processing` transition, the video stays in `processing` with no job; the SI-03.10 cleanup only handles drafts.
 
 ### SI-03.7 — Endpoints GET /videos/{public_id} e GET /channels/me/videos (leitura do dono)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 38 passing unit + integration (`src/videos/videos.module.spec.ts`, `src/videos/videos.service.spec.ts`, `src/videos/videos.service.integration-spec.ts`, incl. 3 `listOwn` cases on real Postgres); 11 passing e2e (`test/videos-owner-read.e2e-spec.ts` 6 + `test/videos-upload-complete.e2e-spec.ts` 5); `tsc --noEmit` exit 0; eslint clean on touched files
+- **Observations:**
+  - `listOwn` orders by `created_at DESC, id DESC`; the `id` tie-breaker (not in the plan) keeps offset pages from overlapping or skipping rows when two videos share a timestamp.
+  - `listOwn` filters through the `channel.user_id` relation in the same query (same filter as `findOwnedByPublicId`) instead of loading the channel first.
+  - `page`/`limit` defaults and ceiling live in `videos.constants.ts` (`DEFAULT_PAGE`, `DEFAULT_PAGE_LIMIT`, `MAX_PAGE_LIMIT`); query strings are converted with `@Type(() => Number)`, so `limit=abc` is a 400.
+  - **Resolves the SI-03.6 spec deviation (user decision):** steps 1.2, 1.3 and 1.5 of `test/videos-upload-complete.e2e-spec.ts` now read the status through `GET /videos/{public_id}`, matching `videos-upload-complete.plan.md`.
 
 ### SI-03.8 — Implementar o wrapper de FFmpeg/ffprobe
 - **Status:** pending
