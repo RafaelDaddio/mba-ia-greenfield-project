@@ -1,0 +1,101 @@
+import { ConfigModule } from '@nestjs/config';
+import { Test, type TestingModule } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { DataSource } from 'typeorm';
+import { RefreshToken } from '../auth/entities/refresh-token.entity';
+import { VerificationToken } from '../auth/entities/verification-token.entity';
+import { Channel } from '../channels/entities/channel.entity';
+import storageConfig from '../config/storage.config';
+import { StorageService } from '../storage/storage.service';
+import {
+  cleanAllTables,
+  createTestDataSource,
+} from '../test/create-test-data-source';
+import { User } from '../users/entities/user.entity';
+import { Video, VideoStatus } from './entities/video.entity';
+import { VideosModule } from './videos.module';
+import { VideosService } from './videos.service';
+
+const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
+
+describe('VideosService (integration, real Postgres + MinIO)', () => {
+  let module: TestingModule;
+  let dataSource: DataSource;
+  let videosService: VideosService;
+  let storageService: StorageService;
+  const openUploads: { key: string; uploadId: string }[] = [];
+
+  beforeAll(async () => {
+    module = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, load: [storageConfig] }),
+        TypeOrmModule.forRoot({
+          ...createTestDataSource(ALL_ENTITIES).options,
+          synchronize: false,
+        }),
+        VideosModule,
+      ],
+    }).compile();
+    dataSource = module.get(DataSource);
+    videosService = module.get(VideosService);
+    storageService = module.get(StorageService);
+  });
+
+  afterAll(async () => {
+    for (const { key, uploadId } of openUploads) {
+      await storageService.abortMultipartUpload(key, uploadId);
+    }
+    await module.close();
+  });
+
+  beforeEach(async () => {
+    await cleanAllTables(dataSource);
+  });
+
+  async function createUserWithChannel(): Promise<{
+    user: User;
+    channel: Channel;
+  }> {
+    const user = await dataSource.getRepository(User).save({
+      email: `videos_svc_${randomUUID()}@example.com`,
+      password: 'hashed',
+    });
+    const channel = await dataSource.getRepository(Channel).save({
+      name: 'Owner',
+      nickname: `owner_${randomUUID().slice(0, 8)}`,
+      user_id: user.id,
+    });
+    return { user, channel };
+  }
+
+  describe('createDraft', () => {
+    it("stores a draft in the user's channel with an open multipart upload", async () => {
+      const { user, channel } = await createUserWithChannel();
+      await createUserWithChannel();
+
+      const { video } = await videosService.createDraft(user.id, {
+        file_name: 'aula.mp4',
+        size_bytes: 150000000,
+        content_type: 'video/mp4',
+      });
+      openUploads.push({ key: video.storage_key, uploadId: video.upload_id! });
+
+      const row = await dataSource
+        .getRepository(Video)
+        .findOneByOrFail({ public_id: video.public_id });
+      expect(row).toMatchObject({
+        channel_id: channel.id,
+        status: VideoStatus.DRAFT,
+        title: 'aula',
+        size_bytes: 150000000,
+        storage_key: `videos/${row.id}/original`,
+      });
+      expect(row.upload_id).toEqual(expect.any(String));
+
+      await expect(
+        storageService.listParts(row.storage_key, row.upload_id!),
+      ).resolves.toEqual([]);
+    });
+  });
+});

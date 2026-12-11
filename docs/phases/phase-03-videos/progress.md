@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 3/13 completed
+**SIs:** 4/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -30,9 +30,14 @@
   - Divergence from `.claude/rules/nestjs-entities.md` ("always define both sides of a relationship"): only `Video.channel` (`@ManyToOne`) exists. The plan's Data Model states that `Channel.videos` is not added in this phase because no query navigates from channel to videos; the plan was followed.
 
 ### SI-03.4 — Endpoint POST /videos (rascunho + início do upload)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 20 passing in unit + integration (`src/videos/videos.service.spec.ts`, `src/videos/public-id.util.spec.ts`, `src/videos/videos.module.spec.ts`, `src/videos/videos.service.integration-spec.ts`, `src/channels/channels.service.integration-spec.ts`); 6 passing in `test/videos-create.e2e-spec.ts` (from `specs/videos-create.plan.md`); `tsc --noEmit` exit 0; eslint clean
+- **Observations:**
+  - Fix attempt 1/3: every e2e suite (including the pre-existing `test/app.e2e-spec.ts`) failed on Jest's default 5 s hook timeout. Measured: `AppModule` compile + init takes ~5.1 s inside `beforeAll` (TypeScript compilation of the imports, ~26 s, happens outside the hook). Added `"testTimeout": 30000` to `test/jest-e2e.json`; this anticipates part of SI-03.12 action 4 (the `--runInBand` script change and the heavy suites' own timeouts stay in SI-03.12).
+  - `test/helpers/videos.ts` was created here, not in SI-03.12, holding only the shared bootstrap (`createVideosTestApp`, which mirrors `main.ts` and points `S3_PUBLIC_ENDPOINT` at `S3_ENDPOINT`) and `registerConfirmAndLogin` (clears the throttler storage before the rate-limited auth routes). SI-03.12 extends it with part upload and status polling.
+  - `createDraft` aborts the multipart upload when the draft row cannot be stored (otherwise no row would exist for the stale-draft cleanup to find). This compensation is not spelled out in the plan; it is covered by a unit test.
+  - `public_id` collisions retry up to 5 times (`PUBLIC_ID_MAX_ATTEMPTS`); `createDraft` returns `{ video, partCount }` and the controller maps it with `toCreateVideoResponse`.
+  - `CreateVideoDto` follows `.claude/rules/nestjs-dtos.md`: class-validator only, JSDoc for descriptions, no manual `@ApiProperty`; response DTOs declare every field explicitly.
 
 ### SI-03.5 — Endpoint POST /videos/{public_id}/upload/parts (assinatura de partes)
 - **Status:** pending

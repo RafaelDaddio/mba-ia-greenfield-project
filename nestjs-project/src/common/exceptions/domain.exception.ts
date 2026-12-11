@@ -48,3 +48,19 @@ export class TokenReuseDetectedException extends DomainException {
     );
   }
 }
+
+export class UnsupportedContentTypeException extends DomainException {
+  constructor() {
+    super(
+      'UNSUPPORTED_CONTENT_TYPE',
+      400,
+      'Only video files (content type video/*) can be uploaded',
+    );
+  }
+}
+
+export class VideoTooLargeException extends DomainException {
+  constructor() {
+    super('VIDEO_TOO_LARGE', 400, 'Videos larger than 10 GiB are not accepted');
+  }
+}

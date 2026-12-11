@@ -1,0 +1,5 @@
+export const MAX_VIDEO_SIZE_BYTES = 10737418240;
+export const PART_SIZE_BYTES = 67108864;
+export const PART_URL_EXPIRATION_SECONDS = 3600;
+export const VIDEO_CONTENT_TYPE_PREFIX = 'video/';
+export const PUBLIC_ID_MAX_ATTEMPTS = 5;
