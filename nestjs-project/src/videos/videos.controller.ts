@@ -1,8 +1,16 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
   getSchemaPath,
@@ -13,6 +21,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CreateVideoResponseDto } from './dto/create-video-response.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
+import { SignUploadPartsResponseDto } from './dto/sign-upload-parts-response.dto';
+import { SignUploadPartsDto } from './dto/sign-upload-parts.dto';
 import { toCreateVideoResponse } from './video-response.mapper';
 import { VideosService } from './videos.service';
 
@@ -53,5 +63,59 @@ export class VideosController {
   ): Promise<CreateVideoResponseDto> {
     const { video } = await this.videosService.createDraft(user.sub, dto);
     return toCreateVideoResponse(video);
+  }
+
+  @Post(':public_id/upload/parts')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Sign a batch of part upload URLs',
+    description:
+      'Returns presigned URLs to PUT each part straight to object storage. Request them on demand, up to 100 per call; each URL is valid for 3600 seconds.',
+  })
+  @ApiParam({ name: 'public_id', description: 'Public id of the video' })
+  @ApiBody({ type: SignUploadPartsDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Part URLs signed',
+    type: SignUploadPartsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation failed or PART_NUMBER_OUT_OF_RANGE',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND: unknown or not in the caller's channel",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_IN_DRAFT: the upload is already closed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async signUploadParts(
+    @CurrentUser() user: JwtPayload,
+    @Param('public_id') publicId: string,
+    @Body() dto: SignUploadPartsDto,
+  ): Promise<SignUploadPartsResponseDto> {
+    const { parts, expiresInSeconds } =
+      await this.videosService.signUploadParts(
+        user.sub,
+        publicId,
+        dto.part_numbers,
+      );
+    return {
+      parts: parts.map(({ partNumber, url }) => ({
+        part_number: partNumber,
+        url,
+      })),
+      expires_in_seconds: expiresInSeconds,
+    };
   }
 }

@@ -3,13 +3,20 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { QueryFailedError } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import {
+  PartNumberOutOfRangeException,
   UnsupportedContentTypeException,
+  VideoNotFoundException,
+  VideoNotInDraftException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
 import { StorageService } from '../storage/storage.service';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import { Video, VideoStatus } from './entities/video.entity';
-import { MAX_VIDEO_SIZE_BYTES, PART_SIZE_BYTES } from './videos.constants';
+import {
+  MAX_VIDEO_SIZE_BYTES,
+  PART_SIZE_BYTES,
+  PART_URL_EXPIRATION_SECONDS,
+} from './videos.constants';
 import { VideosService } from './videos.service';
 
 const USER_ID = 'user-1';
@@ -35,11 +42,13 @@ describe('VideosService', () => {
   const videoRepository = {
     insert: jest.fn(),
     findOneByOrFail: jest.fn(),
+    findOne: jest.fn(),
   };
   const channelsService = { findByUserId: jest.fn() };
   const storageService = {
     createMultipartUpload: jest.fn(),
     abortMultipartUpload: jest.fn(),
+    presignUploadPart: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -164,6 +173,96 @@ describe('VideosService', () => {
       expect(storageService.abortMultipartUpload).toHaveBeenCalledWith(
         expect.stringMatching(/^videos\/.+\/original$/),
         UPLOAD_ID,
+      );
+    });
+  });
+
+  describe('signUploadParts', () => {
+    const PUBLIC_ID = 'pub-1';
+    const STORAGE_KEY = 'videos/v1/original';
+    const buildVideo = (overrides: Partial<Video> = {}): Partial<Video> => ({
+      public_id: PUBLIC_ID,
+      status: VideoStatus.DRAFT,
+      size_bytes: 150000000,
+      storage_key: STORAGE_KEY,
+      upload_id: UPLOAD_ID,
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      storageService.presignUploadPart.mockImplementation(
+        (_key: string, _uploadId: string, partNumber: number) =>
+          Promise.resolve(`https://storage/part-${partNumber}`),
+      );
+    });
+
+    it('should look the video up within the caller channel', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      await service.signUploadParts(USER_ID, PUBLIC_ID, [1]);
+
+      expect(videoRepository.findOne).toHaveBeenCalledWith({
+        where: { public_id: PUBLIC_ID, channel: { user_id: USER_ID } },
+      });
+    });
+
+    it('should report VIDEO_NOT_FOUND when the lookup finds nothing', async () => {
+      videoRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.signUploadParts(USER_ID, PUBLIC_ID, [1]),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect(storageService.presignUploadPart).not.toHaveBeenCalled();
+    });
+
+    it.each([VideoStatus.PROCESSING, VideoStatus.READY, VideoStatus.FAILED])(
+      'should reject a video in %s with VIDEO_NOT_IN_DRAFT',
+      async (status) => {
+        videoRepository.findOne.mockResolvedValue(buildVideo({ status }));
+
+        await expect(
+          service.signUploadParts(USER_ID, PUBLIC_ID, [1]),
+        ).rejects.toBeInstanceOf(VideoNotInDraftException);
+        expect(storageService.presignUploadPart).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should reject a part number above part_count without signing any part', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      await expect(
+        service.signUploadParts(USER_ID, PUBLIC_ID, [1, 4]),
+      ).rejects.toBeInstanceOf(PartNumberOutOfRangeException);
+      expect(storageService.presignUploadPart).not.toHaveBeenCalled();
+    });
+
+    it('should accept the last part', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      const result = await service.signUploadParts(USER_ID, PUBLIC_ID, [3]);
+
+      expect(result.parts).toEqual([
+        { partNumber: 3, url: 'https://storage/part-3' },
+      ]);
+    });
+
+    it('should sign every requested part for one hour, in request order', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      const result = await service.signUploadParts(USER_ID, PUBLIC_ID, [2, 1]);
+
+      expect(result).toEqual({
+        parts: [
+          { partNumber: 2, url: 'https://storage/part-2' },
+          { partNumber: 1, url: 'https://storage/part-1' },
+        ],
+        expiresInSeconds: PART_URL_EXPIRATION_SECONDS,
+      });
+      expect(storageService.presignUploadPart).toHaveBeenCalledWith(
+        STORAGE_KEY,
+        UPLOAD_ID,
+        2,
+        3600,
       );
     });
   });

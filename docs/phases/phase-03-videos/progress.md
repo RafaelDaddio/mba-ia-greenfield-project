@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 4/13 completed
+**SIs:** 5/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -40,9 +40,13 @@
   - `CreateVideoDto` follows `.claude/rules/nestjs-dtos.md`: class-validator only, JSDoc for descriptions, no manual `@ApiProperty`; response DTOs declare every field explicitly.
 
 ### SI-03.5 — Endpoint POST /videos/{public_id}/upload/parts (assinatura de partes)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 23 passing unit + integration (`src/videos/videos.service.spec.ts`, `src/videos/videos.service.integration-spec.ts`); 11 passing e2e (`test/videos-upload-parts.e2e-spec.ts` 5 + `test/videos-create.e2e-spec.ts` 6, real Postgres + MinIO); `tsc --noEmit` exit 0; eslint clean on touched files
+- **Observations:**
+  - `findOwnedByPublicId` filters by `channel.user_id` in the same query, so a foreign video and an unknown `public_id` produce the identical `404 VIDEO_NOT_FOUND` body (asserted in e2e).
+  - The e2e `PUT`s 1 KiB to each returned URL and checks `200` + `ETag`; MinIO only enforces the 5 MiB minimum part size at `CompleteMultipartUpload`, so small parts are valid here.
+  - Added `MAX_PART_NUMBERS_PER_REQUEST = 100` to `videos.constants.ts` (not listed in the plan; required by the constants rule because the DTO uses the limit).
+  - context7 served class-validator 0.14.0 docs; installed range is ^0.14.4 (patch-level difference, array decorators `ArrayMinSize`/`ArrayMaxSize`/`ArrayUnique`/`each: true` unchanged).
 
 ### SI-03.6 — Endpoint POST /videos/{public_id}/upload/complete (conclusão + enfileiramento)
 - **Status:** pending

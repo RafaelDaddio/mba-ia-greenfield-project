@@ -64,3 +64,25 @@ export class VideoTooLargeException extends DomainException {
     super('VIDEO_TOO_LARGE', 400, 'Videos larger than 10 GiB are not accepted');
   }
 }
+
+export class VideoNotFoundException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_FOUND', 404, 'Video not found');
+  }
+}
+
+export class VideoNotInDraftException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_IN_DRAFT', 409, 'Video is no longer accepting uploads');
+  }
+}
+
+export class PartNumberOutOfRangeException extends DomainException {
+  constructor(partCount: number) {
+    super(
+      'PART_NUMBER_OUT_OF_RANGE',
+      400,
+      `Part numbers must be between 1 and ${partCount}`,
+    );
+  }
+}

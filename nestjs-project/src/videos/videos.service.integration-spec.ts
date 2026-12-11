@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
+import { VideoNotFoundException } from '../common/exceptions/domain.exception';
 import storageConfig from '../config/storage.config';
 import { StorageService } from '../storage/storage.service';
 import {
@@ -96,6 +97,52 @@ describe('VideosService (integration, real Postgres + MinIO)', () => {
       await expect(
         storageService.listParts(row.storage_key, row.upload_id!),
       ).resolves.toEqual([]);
+    });
+  });
+
+  describe('findOwnedByPublicId', () => {
+    async function insertVideo(channelId: string): Promise<Video> {
+      return dataSource.getRepository(Video).save({
+        channel_id: channelId,
+        public_id: randomUUID().slice(0, 11),
+        title: 'aula',
+        status: VideoStatus.DRAFT,
+        original_filename: 'aula.mp4',
+        content_type: 'video/mp4',
+        size_bytes: 1000,
+        storage_key: `videos/${randomUUID()}/original`,
+        upload_id: 'upload-id',
+      });
+    }
+
+    it("returns the caller's own video", async () => {
+      const { user, channel } = await createUserWithChannel();
+      const video = await insertVideo(channel.id);
+
+      const found = await videosService.findOwnedByPublicId(
+        user.id,
+        video.public_id,
+      );
+
+      expect(found.id).toBe(video.id);
+    });
+
+    it('reports VIDEO_NOT_FOUND for a video of another channel', async () => {
+      const { user } = await createUserWithChannel();
+      const other = await createUserWithChannel();
+      const video = await insertVideo(other.channel.id);
+
+      await expect(
+        videosService.findOwnedByPublicId(user.id, video.public_id),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+    });
+
+    it('reports VIDEO_NOT_FOUND for an unknown public_id', async () => {
+      const { user } = await createUserWithChannel();
+
+      await expect(
+        videosService.findOwnedByPublicId(user.id, 'AAAAAAAAAAA'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
     });
   });
 });
