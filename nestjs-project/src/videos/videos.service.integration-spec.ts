@@ -1,13 +1,23 @@
+import {
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  type S3Client,
+} from '@aws-sdk/client-s3';
+import { getQueueToken } from '@nestjs/bullmq';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
+import type { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
 import { VideoNotFoundException } from '../common/exceptions/domain.exception';
+import queueConfig from '../config/queue.config';
 import storageConfig from '../config/storage.config';
+import { QUEUES } from '../queue/queue.constants';
+import { S3_CLIENTS } from '../storage/storage.constants';
 import { StorageService } from '../storage/storage.service';
 import {
   cleanAllTables,
@@ -20,17 +30,27 @@ import { VideosService } from './videos.service';
 
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
-describe('VideosService (integration, real Postgres + MinIO)', () => {
+describe('VideosService (integration, real Postgres + MinIO + Valkey)', () => {
+  const originalPublicEndpoint = process.env.S3_PUBLIC_ENDPOINT;
   let module: TestingModule;
   let dataSource: DataSource;
   let videosService: VideosService;
   let storageService: StorageService;
+  let s3: S3Client;
+  let processingQueue: Queue;
   const openUploads: { key: string; uploadId: string }[] = [];
+  const createdObjects: string[] = [];
+  const enqueuedJobs: string[] = [];
 
   beforeAll(async () => {
+    // Part URLs are signed for S3_PUBLIC_ENDPOINT, unreachable inside Docker.
+    process.env.S3_PUBLIC_ENDPOINT = process.env.S3_ENDPOINT;
     module = await Test.createTestingModule({
       imports: [
-        ConfigModule.forRoot({ isGlobal: true, load: [storageConfig] }),
+        ConfigModule.forRoot({
+          isGlobal: true,
+          load: [storageConfig, queueConfig],
+        }),
         TypeOrmModule.forRoot({
           ...createTestDataSource(ALL_ENTITIES).options,
           synchronize: false,
@@ -41,13 +61,27 @@ describe('VideosService (integration, real Postgres + MinIO)', () => {
     dataSource = module.get(DataSource);
     videosService = module.get(VideosService);
     storageService = module.get(StorageService);
+    s3 = module.get(S3_CLIENTS.INTERNAL);
+    processingQueue = module.get(getQueueToken(QUEUES.VIDEO_PROCESSING));
   });
 
   afterAll(async () => {
     for (const { key, uploadId } of openUploads) {
       await storageService.abortMultipartUpload(key, uploadId);
     }
+    for (const key of createdObjects) {
+      await s3.send(
+        new DeleteObjectCommand({
+          Bucket: process.env.S3_BUCKET ?? 'streamtube',
+          Key: key,
+        }),
+      );
+    }
+    for (const jobId of enqueuedJobs) {
+      await processingQueue.remove(jobId);
+    }
     await module.close();
+    process.env.S3_PUBLIC_ENDPOINT = originalPublicEndpoint;
   });
 
   beforeEach(async () => {
@@ -143,6 +177,50 @@ describe('VideosService (integration, real Postgres + MinIO)', () => {
       await expect(
         videosService.findOwnedByPublicId(user.id, 'AAAAAAAAAAA'),
       ).rejects.toBeInstanceOf(VideoNotFoundException);
+    });
+  });
+
+  describe('completeUpload', () => {
+    it('closes the upload in storage, moves the video to processing and enqueues process-video', async () => {
+      const { user } = await createUserWithChannel();
+      const { video } = await videosService.createDraft(user.id, {
+        file_name: 'clip.mp4',
+        size_bytes: 1000,
+        content_type: 'video/mp4',
+      });
+      const {
+        parts: [{ url }],
+      } = await videosService.signUploadParts(user.id, video.public_id, [1]);
+      const put = await fetch(url, {
+        method: 'PUT',
+        body: new Uint8Array(1000),
+      });
+      expect(put.status).toBe(200);
+
+      const completed = await videosService.completeUpload(
+        user.id,
+        video.public_id,
+      );
+      createdObjects.push(video.storage_key);
+      enqueuedJobs.push(video.id);
+
+      expect(completed).toMatchObject({
+        id: video.id,
+        status: VideoStatus.PROCESSING,
+        upload_id: null,
+      });
+      const head = await s3.send(
+        new HeadObjectCommand({
+          Bucket: process.env.S3_BUCKET ?? 'streamtube',
+          Key: video.storage_key,
+        }),
+      );
+      expect(head.ContentLength).toBe(1000);
+
+      const job = await processingQueue.getJob(video.id);
+      expect(job).toBeDefined();
+      expect(job!.name).toBe('process-video');
+      expect(job!.data).toEqual({ videoId: video.id });
     });
   });
 });

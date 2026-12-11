@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/13 completed
+**SIs:** 6/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -49,9 +49,16 @@
   - context7 served class-validator 0.14.0 docs; installed range is ^0.14.4 (patch-level difference, array decorators `ArrayMinSize`/`ArrayMaxSize`/`ArrayUnique`/`each: true` unchanged).
 
 ### SI-03.6 — Endpoint POST /videos/{public_id}/upload/complete (conclusão + enfileiramento)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 36 passing unit + integration (`src/queue/queue.module.spec.ts`, `src/videos/videos.module.spec.ts`, `src/videos/videos.service.spec.ts`, `src/videos/videos.service.integration-spec.ts` — real Postgres + MinIO + Valkey); 16 passing e2e (`test/videos-upload-complete.e2e-spec.ts` 5 + `videos-upload-parts` 5 + `videos-create` 6); `tsc --noEmit` exit 0; eslint clean on touched files
+- **Observations:**
+  - **Version:** `@nestjs/bullmq` pinned to `^11.0.5` instead of the `^12.x` noted in `library-refs.md` (user decision). 12.0.2 ships ESM-only (`"type": "module"`) and the CommonJS ts-jest setup fails with `SyntaxError: Unexpected token 'export'`; 11.0.5 is CommonJS and its peers cover `bullmq ^6` and NestJS 11. Same API surface as library-refs (`forRootAsync` with `connection`, `registerQueue`, `getQueueToken`).
+  - **Dependency not in the plan:** `ioredis ^6.1.1` installed. bullmq 6 declares `ioredis` as an optional peer (`>=5.0.0`) and refuses `connection: { host, port }` without it ("could not load the optional 'ioredis' package").
+  - bullmq 6 no longer lists `paused` among `JobType`; the e2e job count queries waiting/active/delayed/prioritized/completed/failed.
+  - `DEFAULT_JOB_OPTIONS` retention: completed jobs kept 1 day, failed 7 days (`removeOnComplete`/`removeOnFail` by age, TD-09 leaves the period open).
+  - A concurrent completion that finds the multipart already closed (`NoSuchUpload` from `CompleteMultipartUpload`) is answered `409 VIDEO_NOT_IN_DRAFT` instead of a 500, matching the plan's "loser of the race" rule.
+  - **Spec deviation (user decision):** steps 1.2, 1.3 and 1.5 of `videos-upload-complete.plan.md` read the status from the `videos` table because `GET /videos/{public_id}` only exists from SI-03.7; SI-03.7 swaps those reads for the GET.
+  - **Out of scope, separate task:** if `queue.add` fails after the `draft → processing` transition, the video stays in `processing` with no job; the SI-03.10 cleanup only handles drafts.
 
 ### SI-03.7 — Endpoints GET /videos/{public_id} e GET /channels/me/videos (leitura do dono)
 - **Status:** pending

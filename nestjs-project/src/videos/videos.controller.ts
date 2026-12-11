@@ -23,7 +23,11 @@ import { CreateVideoResponseDto } from './dto/create-video-response.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { SignUploadPartsResponseDto } from './dto/sign-upload-parts-response.dto';
 import { SignUploadPartsDto } from './dto/sign-upload-parts.dto';
-import { toCreateVideoResponse } from './video-response.mapper';
+import { VideoResponseDto } from './dto/video-response.dto';
+import {
+  toCreateVideoResponse,
+  toVideoResponse,
+} from './video-response.mapper';
 import { VideosService } from './videos.service';
 
 @ApiTags('videos')
@@ -117,5 +121,42 @@ export class VideosController {
       })),
       expires_in_seconds: expiresInSeconds,
     };
+  }
+
+  @Post(':public_id/upload/complete')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Complete the upload and start processing',
+    description:
+      'Checks that every part 1..part_count was uploaded and that their sizes add up to size_bytes, closes the multipart upload and queues the video for processing. Poll GET /videos/{public_id} for the result.',
+  })
+  @ApiParam({ name: 'public_id', description: 'Public id of the video' })
+  @ApiResponse({
+    status: 202,
+    description: 'Upload closed; the video is now processing',
+    type: VideoResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND: unknown or not in the caller's channel",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'VIDEO_NOT_IN_DRAFT, UPLOAD_INCOMPLETE or UPLOAD_SIZE_MISMATCH; on the last two the video stays in draft and the client may retry',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async completeUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('public_id') publicId: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.completeUpload(user.sub, publicId);
+    return toVideoResponse(video);
   }
 }

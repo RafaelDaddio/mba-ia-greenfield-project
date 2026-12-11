@@ -1,15 +1,26 @@
+import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import type { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import { QueryFailedError, Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import {
   PartNumberOutOfRangeException,
   UnsupportedContentTypeException,
+  UploadIncompleteException,
+  UploadSizeMismatchException,
   VideoNotFoundException,
   VideoNotInDraftException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
+import {
+  DEFAULT_JOB_OPTIONS,
+  JOBS,
+  QUEUES,
+  type ProcessVideoJobData,
+} from '../queue/queue.constants';
+import { S3_ERROR_NAMES } from '../storage/storage.constants';
 import { StorageService } from '../storage/storage.service';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import { Video, VideoStatus } from './entities/video.entity';
@@ -53,6 +64,8 @@ export class VideosService {
     private readonly videoRepository: Repository<Video>,
     private readonly channelsService: ChannelsService,
     private readonly storageService: StorageService,
+    @InjectQueue(QUEUES.VIDEO_PROCESSING)
+    private readonly processingQueue: Queue<ProcessVideoJobData>,
   ) {}
 
   async createDraft(
@@ -139,6 +152,71 @@ export class VideosService {
       })),
     );
     return { parts, expiresInSeconds: PART_URL_EXPIRATION_SECONDS };
+  }
+
+  /**
+   * Closes the multipart upload after checking that every part is present
+   * and that their sizes add up to the declared size, then hands the video
+   * to the worker. Integrity failures leave the video in draft so the client
+   * can upload the missing bytes and retry.
+   */
+  async completeUpload(userId: string, publicId: string): Promise<Video> {
+    const video = await this.findOwnedByPublicId(userId, publicId);
+    if (video.status !== VideoStatus.DRAFT || !video.upload_id) {
+      throw new VideoNotInDraftException();
+    }
+    const uploadId = video.upload_id;
+
+    const uploaded = await this.storageService.listParts(
+      video.storage_key,
+      uploadId,
+    );
+    const partCount = computePartCount(video.size_bytes);
+    const byNumber = new Map(uploaded.map((part) => [part.partNumber, part]));
+    const missing: number[] = [];
+    for (let n = 1; n <= partCount; n++) {
+      if (!byNumber.has(n)) missing.push(n);
+    }
+    if (missing.length > 0) {
+      throw new UploadIncompleteException(missing);
+    }
+    const parts = Array.from(
+      { length: partCount },
+      (_, i) => byNumber.get(i + 1)!,
+    );
+    const totalSize = parts.reduce((sum, part) => sum + part.size, 0);
+    if (totalSize !== video.size_bytes) {
+      throw new UploadSizeMismatchException(video.size_bytes, totalSize);
+    }
+
+    try {
+      await this.storageService.completeMultipartUpload(
+        video.storage_key,
+        uploadId,
+        parts.map(({ partNumber, etag }) => ({ partNumber, etag })),
+      );
+    } catch (err) {
+      // A concurrent completion already closed this upload.
+      if ((err as Error)?.name === S3_ERROR_NAMES.NO_SUCH_UPLOAD) {
+        throw new VideoNotInDraftException();
+      }
+      throw err;
+    }
+
+    const transition = await this.videoRepository.update(
+      { id: video.id, status: VideoStatus.DRAFT },
+      { status: VideoStatus.PROCESSING, upload_id: null },
+    );
+    if (!transition.affected) {
+      throw new VideoNotInDraftException();
+    }
+
+    await this.processingQueue.add(
+      JOBS.PROCESS_VIDEO,
+      { videoId: video.id },
+      { ...DEFAULT_JOB_OPTIONS, jobId: video.id },
+    );
+    return this.videoRepository.findOneByOrFail({ id: video.id });
   }
 
   private async insertWithUniquePublicId(

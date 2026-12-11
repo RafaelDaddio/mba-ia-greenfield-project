@@ -86,3 +86,23 @@ export class PartNumberOutOfRangeException extends DomainException {
     );
   }
 }
+
+export class UploadIncompleteException extends DomainException {
+  constructor(missingParts: number[]) {
+    super(
+      'UPLOAD_INCOMPLETE',
+      409,
+      `Upload is missing parts: ${missingParts.join(', ')}`,
+    );
+  }
+}
+
+export class UploadSizeMismatchException extends DomainException {
+  constructor(expected: number, actual: number) {
+    super(
+      'UPLOAD_SIZE_MISMATCH',
+      409,
+      `Uploaded parts total ${actual} bytes, but ${expected} were declared`,
+    );
+  }
+}

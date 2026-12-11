@@ -1,3 +1,4 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { QueryFailedError } from 'typeorm';
@@ -5,10 +6,13 @@ import { ChannelsService } from '../channels/channels.service';
 import {
   PartNumberOutOfRangeException,
   UnsupportedContentTypeException,
+  UploadIncompleteException,
+  UploadSizeMismatchException,
   VideoNotFoundException,
   VideoNotInDraftException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
+import { QUEUES } from '../queue/queue.constants';
 import { StorageService } from '../storage/storage.service';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import { Video, VideoStatus } from './entities/video.entity';
@@ -43,13 +47,17 @@ describe('VideosService', () => {
     insert: jest.fn(),
     findOneByOrFail: jest.fn(),
     findOne: jest.fn(),
+    update: jest.fn(),
   };
   const channelsService = { findByUserId: jest.fn() };
   const storageService = {
     createMultipartUpload: jest.fn(),
     abortMultipartUpload: jest.fn(),
     presignUploadPart: jest.fn(),
+    listParts: jest.fn(),
+    completeMultipartUpload: jest.fn(),
   };
+  const processingQueue = { add: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -70,6 +78,10 @@ describe('VideosService', () => {
         { provide: getRepositoryToken(Video), useValue: videoRepository },
         { provide: ChannelsService, useValue: channelsService },
         { provide: StorageService, useValue: storageService },
+        {
+          provide: getQueueToken(QUEUES.VIDEO_PROCESSING),
+          useValue: processingQueue,
+        },
       ],
     }).compile();
     service = module.get(VideosService);
@@ -264,6 +276,145 @@ describe('VideosService', () => {
         2,
         3600,
       );
+    });
+  });
+
+  describe('completeUpload', () => {
+    const VIDEO_ID = 'video-1';
+    const PUBLIC_ID = 'pub-1';
+    const STORAGE_KEY = `videos/${VIDEO_ID}/original`;
+    const SIZE = PART_SIZE_BYTES + 100; // part_count = 2
+    const buildVideo = (overrides: Partial<Video> = {}): Partial<Video> => ({
+      id: VIDEO_ID,
+      public_id: PUBLIC_ID,
+      status: VideoStatus.DRAFT,
+      size_bytes: SIZE,
+      storage_key: STORAGE_KEY,
+      upload_id: UPLOAD_ID,
+      ...overrides,
+    });
+    const part = (partNumber: number, size: number) => ({
+      partNumber,
+      etag: `"etag-${partNumber}"`,
+      size,
+    });
+
+    beforeEach(() => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+      storageService.listParts.mockResolvedValue([
+        part(2, 100),
+        part(1, PART_SIZE_BYTES),
+      ]);
+      videoRepository.update.mockResolvedValue({ affected: 1 });
+      videoRepository.findOneByOrFail.mockResolvedValue(
+        buildVideo({ status: VideoStatus.PROCESSING, upload_id: null }),
+      );
+    });
+
+    it('should report VIDEO_NOT_FOUND for a video outside the caller channel', async () => {
+      videoRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.completeUpload(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+    });
+
+    it.each([VideoStatus.PROCESSING, VideoStatus.READY, VideoStatus.FAILED])(
+      'should reject a video in %s with VIDEO_NOT_IN_DRAFT before reading parts',
+      async (status) => {
+        videoRepository.findOne.mockResolvedValue(
+          buildVideo({ status, upload_id: null }),
+        );
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID),
+        ).rejects.toBeInstanceOf(VideoNotInDraftException);
+        expect(storageService.listParts).not.toHaveBeenCalled();
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should reject a missing part with UPLOAD_INCOMPLETE and leave the video alone', async () => {
+      storageService.listParts.mockResolvedValue([part(2, 100)]);
+
+      await expect(
+        service.completeUpload(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(UploadIncompleteException);
+      expect(storageService.completeMultipartUpload).not.toHaveBeenCalled();
+      expect(videoRepository.update).not.toHaveBeenCalled();
+      expect(processingQueue.add).not.toHaveBeenCalled();
+    });
+
+    it('should reject a total size different from size_bytes with UPLOAD_SIZE_MISMATCH', async () => {
+      storageService.listParts.mockResolvedValue([
+        part(1, PART_SIZE_BYTES),
+        part(2, 99),
+      ]);
+
+      await expect(
+        service.completeUpload(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(UploadSizeMismatchException);
+      expect(storageService.completeMultipartUpload).not.toHaveBeenCalled();
+      expect(videoRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('should complete with the listed ETags in part order, move to processing and enqueue once', async () => {
+      const result = await service.completeUpload(USER_ID, PUBLIC_ID);
+
+      expect(storageService.completeMultipartUpload).toHaveBeenCalledWith(
+        STORAGE_KEY,
+        UPLOAD_ID,
+        [
+          { partNumber: 1, etag: '"etag-1"' },
+          { partNumber: 2, etag: '"etag-2"' },
+        ],
+      );
+      expect(videoRepository.update).toHaveBeenCalledWith(
+        { id: VIDEO_ID, status: VideoStatus.DRAFT },
+        { status: VideoStatus.PROCESSING, upload_id: null },
+      );
+      expect(processingQueue.add).toHaveBeenCalledTimes(1);
+      expect(processingQueue.add).toHaveBeenCalledWith(
+        'process-video',
+        { videoId: VIDEO_ID },
+        expect.objectContaining({
+          jobId: VIDEO_ID,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 5000 },
+        }),
+      );
+      expect(result.status).toBe(VideoStatus.PROCESSING);
+    });
+
+    it('should answer VIDEO_NOT_IN_DRAFT without enqueuing when the transition is lost to a concurrent call', async () => {
+      videoRepository.update.mockResolvedValue({ affected: 0 });
+
+      await expect(
+        service.completeUpload(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(VideoNotInDraftException);
+      expect(processingQueue.add).not.toHaveBeenCalled();
+    });
+
+    it('should answer VIDEO_NOT_IN_DRAFT when storage says the upload was already completed', async () => {
+      storageService.completeMultipartUpload.mockRejectedValue(
+        Object.assign(new Error('gone'), { name: 'NoSuchUpload' }),
+      );
+
+      await expect(
+        service.completeUpload(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(VideoNotInDraftException);
+      expect(videoRepository.update).not.toHaveBeenCalled();
+      expect(processingQueue.add).not.toHaveBeenCalled();
+    });
+
+    it('should propagate any other storage failure unchanged', async () => {
+      const failure = new Error('minio down');
+      storageService.completeMultipartUpload.mockRejectedValue(failure);
+
+      await expect(service.completeUpload(USER_ID, PUBLIC_ID)).rejects.toBe(
+        failure,
+      );
+      expect(videoRepository.update).not.toHaveBeenCalled();
     });
   });
 });
