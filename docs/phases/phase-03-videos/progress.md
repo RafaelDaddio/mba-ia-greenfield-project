@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 7/13 completed
+**SIs:** 8/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -70,9 +70,18 @@
   - **Resolves the SI-03.6 spec deviation (user decision):** steps 1.2, 1.3 and 1.5 of `test/videos-upload-complete.e2e-spec.ts` now read the status through `GET /videos/{public_id}`, matching `videos-upload-complete.plan.md`.
 
 ### SI-03.8 — Implementar o wrapper de FFmpeg/ffprobe
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 14 passing — 8 unit (`src/media/media-probe.service.spec.ts`) + 6 integration with real ffmpeg 5.1.9 and MinIO (`src/media/media-probe.service.integration-spec.ts`); `tsc --noEmit` exit 0; eslint clean on touched files
+- **Observations:**
+  - ffprobe JSON field names checked against real output of the generated fixtures before writing the parser (ffmpeg/ffprobe 5.1.9 from Debian bookworm, matching the library-refs version note): `streams[].codec_type|codec_name|width|height|duration|disposition.attached_pic`, `format.format_name|duration` (durations are strings).
+  - Classification checked against real runs: random bytes and a truncated MP4 (`moov atom not found`) both print `Invalid data found when processing input` (exit 1) → `InvalidMediaError`; a presigned URL to a missing object prints `Server returned 403 Forbidden` (exit 1) → transient error; a missing binary (`spawn` error) also rejects as transient.
+  - Parser rules beyond the plan's wording: streams flagged `attached_pic` (cover art in audio files) do not count as a video stream; duration falls back from `format.duration` to the video stream's `duration`; a file with no known duration or no container name is classified `InvalidMediaError` (the worker needs the duration to pick the 10% frame).
+  - The signed input URL is replaced by `<input>` in stderr before it goes into error messages, so signatures do not end up in BullMQ `failedReason`.
+  - `-v error` added to the plan's ffmpeg thumbnail command to keep stderr short; output verified as `mjpeg` 1280×722 for a 426×240 source (even height, aspect kept).
+  - Created `src/media/media.constants.ts` (binary names, thumbnail width, invalid-data marker) per the project's constants convention; not listed in the SI's technical actions.
+  - No module-compilation test for `MediaModule`: it has no configured imports, so per the testing guide it is not required; DI is exercised by the integration suite.
+  - Fixtures keep the moov atom at the end (no faststart), so the integration tests also prove ffprobe/ffmpeg seek inside the presigned URL with range requests (TD-11).
+  - Out of scope, noted as a separate task: ffprobe/ffmpeg runs have no timeout; a stalled HTTP read would hold a worker slot indefinitely (BullMQ lock renewal keeps the job alive). Worth a bounded timeout in a later task.
 
 ### SI-03.9 — Criar o worker de processamento (`video-worker`)
 - **Status:** pending
