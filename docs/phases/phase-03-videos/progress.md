@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/13 completed
+**SIs:** 9/13 completed
 
 ### SI-03.1 — Infra: storage, fila e FFmpeg no Compose + configuração
 - **Status:** completed
@@ -84,9 +84,19 @@
   - Out of scope, noted as a separate task: ffprobe/ffmpeg runs have no timeout; a stalled HTTP read would hold a worker slot indefinitely (BullMQ lock renewal keeps the job alive). Worth a bounded timeout in a later task.
 
 ### SI-03.9 — Criar o worker de processamento (`video-worker`)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 12 passing — 7 integration (real Postgres + MinIO + ffmpeg), 4 unit (processor `failed` event), 1 WorkerModule compilation; tsc exit 0; eslint clean. Regression check with `video-worker` running: `videos.service.integration-spec` (8) and `videos-upload-complete.e2e-spec` (5) still pass.
+- **Observations:**
+  - `video-worker` runs in Compose (`docker compose ps`: up, no published port) and logged "Video worker started"; during the regression run it consumed the jobs those suites enqueue, rejected the fake bytes as invalid media (URL redacted to `<input>`) and skipped a job whose row was already deleted.
+  - First boot failed with `Entity metadata for Video#channel was not found` (caught by the WorkerModule test too): `autoLoadEntities` only saw `Video`. The worker's TypeORM options now list `entities: [Video, Channel, User]` (the relation chain) instead of importing ChannelsModule/UsersModule just to register entities.
+  - Metadata, `thumbnail_key` and `processing → ready` are written in one conditional UPDATE at the end, instead of persisting metadata before the thumbnail; a failed or invalid run therefore leaves no partial metadata.
+  - `registerQueue`, `StorageModule` and `MediaModule` are imported by `VideoProcessingModule` (like VideosModule does) rather than listed in WorkerModule; WorkerModule holds Config, TypeORM, QueueModule and VideoProcessingModule.
+  - The `failed` handler also skips `UnrecoverableError` explicitly (the conditional UPDATE would already make it a no-op); BullMQ 6.7.13 source confirms `attemptsMade === attempts` on the last attempt's `failed` event.
+  - Created `video-processing.constants.ts` (URL TTL 3600 s, 10% position, thumbnail key/content type) — not listed in the SI's actions.
+  - Integration tests beyond the plan's table: transient storage error rethrown without state change; `markProcessingFailed` on processing vs already-ready video.
+  - Coverage of the ACs on the HTTP path (valid → ready, invalid → failed via `upload/complete`) is left to SI-03.12's pipeline e2e. The AC "with the worker stopped, the job waits and the API never consumes" is structural (the processor exists only in the worker graph; the WorkerModule test asserts no controllers) — no automated test stops the worker.
+  - The TypeORM factory is duplicated between AppModule and WorkerModule (sharing it would touch AppModule) — candidate for a separate refactor.
+  - Out of scope, separate tasks: (a) `nestjs-api` and `video-worker` share the bind-mounted `dist/`; `nest build`/`start:dev` in the API container (`deleteOutDir`) can wipe the worker's output while it runs — to be checked at the final DoD build; (b) host edits on the Windows bind mount do not trigger the container watch, so the worker needs `docker compose restart video-worker` after code changes; (c) `compose.yaml` and `package.json` already fail `prettier --check` at HEAD (quote style), outside `npm run format`'s scope.
 
 ### SI-03.10 — Implementar a limpeza de rascunhos abandonados
 - **Status:** pending
